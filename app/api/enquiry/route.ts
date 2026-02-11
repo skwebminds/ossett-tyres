@@ -1,7 +1,7 @@
 export const runtime = "nodejs";
 
 import { NextResponse } from "next/server";
-import { allowedOrigins, withCors } from "./lib/cors";
+import { allowedOrigins, isOriginAllowed, withCors } from "./lib/cors";
 import { sendWeb3Email } from "./lib/email";
 import { appendToSheet } from "./lib/sheets";
 import { RATE_EMAIL_MAX, RATE_IP_MAX, rateLimitEmail, rateLimitIp } from "./lib/rateLimit";
@@ -14,6 +14,11 @@ export async function POST(req: Request) {
   const userAgent = req.headers.get("user-agent") || "unknown";
   const web3formsKey = process.env.WEB3FORMS_KEY;
   const web3formsFromEmail = process.env.WEB3FORMS_FROM_EMAIL;
+
+  // Block requests that don't come from an allowed origin
+  if (!isOriginAllowed(origin)) {
+    return withCors({ success: false, message: "Forbidden" }, 403, origin);
+  }
 
   try {
     const body = await req.json().catch(() => ({}));
@@ -35,12 +40,9 @@ export async function POST(req: Request) {
       brandPref,
       customerName,
       phone,
-      skipWeb3Email,
     } = (body || {}) as any;
 
-    const shouldSendEmail = !skipWeb3Email;
-
-    if (shouldSendEmail && (!web3formsKey || !web3formsFromEmail)) {
+    if (!web3formsKey || !web3formsFromEmail) {
       return withCors(
         {
           success: false,
@@ -76,6 +78,16 @@ export async function POST(req: Request) {
       );
     }
 
+    // Block submissions using the business's own email domain
+    const replyDomain = reply_to.toLowerCase().split("@")[1];
+    if (replyDomain === "ossetttyres.co.uk" || replyDomain === "ossettyres.co.uk") {
+      return withCors(
+        { success: false, message: "Invalid email address" },
+        400,
+        origin
+      );
+    }
+
     if (rateLimitEmail(reply_to.toLowerCase())) {
       console.warn("Enquiry rate limited by email", { reply_to });
       return withCors(
@@ -89,40 +101,36 @@ export async function POST(req: Request) {
     }
 
     // --- Send email via Web3Forms ---
-    let emailResponseMessage = "Email handled externally";
+    const emailResult = await sendWeb3Email({
+      key: web3formsKey!,
+      fromName: from_name,
+      fromEmail: web3formsFromEmail!,
+      subject,
+      replyTo: reply_to,
+      message,
+    });
 
-    if (shouldSendEmail) {
-      const emailResult = await sendWeb3Email({
-        key: web3formsKey!,
-        fromName: from_name,
-        fromEmail: web3formsFromEmail!,
-        subject,
-        replyTo: reply_to,
-        message,
+    if (!emailResult.ok) {
+      console.error("Web3Forms error:", {
+        status: emailResult.status,
+        data: emailResult.data,
+        raw: emailResult.raw,
       });
-
-      if (!emailResult.ok) {
-        console.error("Web3Forms error:", {
-          status: emailResult.status,
-          data: emailResult.data,
-          raw: emailResult.raw,
-        });
-        return withCors(
-          {
-            success: false,
-            message:
-              emailResult.message ||
-              "Failed to send enquiry via email",
-          },
-          emailResult.status,
-          origin
-        );
-      }
-
-      emailResponseMessage =
-        emailResult.message ||
-        "Enquiry sent successfully. We will contact you shortly.";
+      return withCors(
+        {
+          success: false,
+          message:
+            emailResult.message ||
+            "Failed to send enquiry via email",
+        },
+        emailResult.status,
+        origin
+      );
     }
+
+    const emailResponseMessage =
+      emailResult.message ||
+      "Enquiry sent successfully. We will contact you shortly.";
 
     // --- Build row for Sheets ---
     const submittedAtUK = new Date().toLocaleString("en-GB", {
@@ -173,7 +181,6 @@ export async function POST(req: Request) {
       {
         success: false,
         message: "Server error",
-        detail: e?.message,
       },
       500,
       origin

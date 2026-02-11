@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { sendWeb3Email } from "../enquiry/lib/email";
-import { allowedOrigins, withCors } from "../enquiry/lib/cors";
+import { allowedOrigins, isOriginAllowed, withCors } from "../enquiry/lib/cors";
 import { simpleCooldown, rateLimitResponse } from "./lib/cooldown";
 import { getClientIp } from "./lib/ip";
 import { appendApiLog } from "./lib/logging";
@@ -32,6 +32,11 @@ function buildResponse({
 // --- POST -------------------------------------------------------------------
 export async function POST(req: Request) {
   const origin = req.headers.get("origin");
+
+  if (!isOriginAllowed(origin)) {
+    return withCors({ error: "Forbidden" }, 403, origin);
+  }
+
   const ip = getClientIp(req);
   const userAgent = req.headers.get("user-agent") || "unknown";
   const submittedAtUK = new Date().toLocaleString("en-GB", {
@@ -139,13 +144,18 @@ Time (UK): ${submittedAtUK}`;
       500,
       "Server error",
     ]);
-    return withCors({ error: "Server error", detail: err?.message }, 500, origin);
+    return withCors({ error: "Server error" }, 500, origin);
   }
 }
 
 // --- GET --------------------------------------------------------------------
 export async function GET(req: Request) {
   const origin = req.headers.get("origin");
+
+  if (!isOriginAllowed(origin)) {
+    return withCors({ error: "Forbidden" }, 403, origin);
+  }
+
   const ip = getClientIp(req);
   const userAgent = req.headers.get("user-agent") || "unknown";
   const submittedAtUK = new Date().toLocaleString("en-GB", {
@@ -217,7 +227,7 @@ export async function GET(req: Request) {
       500,
       "Server error",
     ]);
-    return withCors({ error: "Server error", detail: err?.message }, 500, origin);
+    return withCors({ error: "Server error" }, 500, origin);
   }
 }
 

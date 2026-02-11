@@ -18,7 +18,7 @@ export async function appendApiLog(row: any[]) {
   await sheets.spreadsheets.values.append({
     spreadsheetId,
     range: `api logging tracker!A:Z`,
-    valueInputOption: "USER_ENTERED",
+    valueInputOption: "RAW",
     insertDataOption: "INSERT_ROWS",
     requestBody: { values: [row] },
   });
